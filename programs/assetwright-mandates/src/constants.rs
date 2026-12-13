@@ -1,10 +1,13 @@
 use anchor_lang::prelude::*;
 
 #[constant]
-pub const COUNTER_SEED: &[u8] = b"counter";
+pub const MANDATE_SEED: &[u8] = b"mandate";
 
 #[constant]
-pub const HELLO_WORLD_LAMPORTS: u64 = 1;
+pub const SAS_ATTESTATION_SEED: &[u8] = b"attestation";
 
 #[constant]
-pub const MAX_COUNT: u64 = 10;
+pub const SAS_ATTESTATION_DISCRIMINATOR: u8 = 0x02;
+
+pub const SAS_PROGRAM_ID: Pubkey = pubkey!("22zoJMtdu4tQc2PzL74ZUT7FrwgB1Udec8DdW4yw4BdG");
+
