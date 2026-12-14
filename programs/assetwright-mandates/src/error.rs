@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 #[error_code]
 pub enum ErrorCode {
-    // Creation & configuration (IX-01)
+    // Creation & configuration
     #[msg("Public key cannot be the default all-zero address")]
     InvalidPubkey,
     #[msg("Maximum spend cap must be greater than zero")]
@@ -14,7 +14,7 @@ pub enum ErrorCode {
     #[msg("Both sas_credential and sas_schema must be set together or omitted together")]
     InvalidSasConfig,
 
-    // Verification & CPI checks (IX-02)
+    // Verification & CPI checks
     #[msg("Mandate principal does not match the provided principal")]
     PrincipalMismatch,
     #[msg("Signer does not match the mandate's authorized agent")]
@@ -42,7 +42,7 @@ pub enum ErrorCode {
     #[msg("SAS attestation account is invalid, closed, or expired")]
     InvalidSasAttestation,
 
-    // Principal updates & revocation (IX-03, IX-04)
+    // Principal updates & revocation
     #[msg("Only the mandate's principal can perform this action")]
     UnauthorizedPrincipal,
     #[msg("At least one field (max_amount or expires_at) must be provided to update")]
@@ -50,7 +50,7 @@ pub enum ErrorCode {
     #[msg("Mandate is already revoked")]
     MandateAlreadyRevoked,
 
-    // Compliance enforcer freeze/unfreeze (IX-05, IX-06)
+    // Compliance enforcer freeze/unfreeze
     #[msg("No compliance enforcer is configured on this mandate")]
     NoComplianceEnforcer,
     #[msg("Only the mandate's designated compliance enforcer can perform this action")]

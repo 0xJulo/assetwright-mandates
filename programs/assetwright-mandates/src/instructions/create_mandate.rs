@@ -1,0 +1,156 @@
+use anchor_lang::prelude::*;
+
+use crate::constants::MANDATE_SEED;
+use crate::state::Mandate;
+use crate::error::ErrorCode;
+use crate::events::{MandateCreated, MandateRevoked};
+
+#[derive(Accounts)]
+#[instruction(
+    agent: Pubkey, 
+    target_vault: Pubkey,
+    allowed_mint: Pubkey,
+    nonce: u64,
+)]
+pub struct CreateMandate<'info> {
+    #[account(mut)]
+    pub principal: Signer<'info>,
+    #[account(
+        init,
+        payer = principal,
+        space = Mandate::DISCRIMINATOR.len() + Mandate::INIT_SPACE,
+        seeds = [
+            MANDATE_SEED, 
+            principal.key().as_ref(), 
+            agent.as_ref(), 
+            target_vault.as_ref(),
+            allowed_mint.as_ref(),
+            &nonce.to_le_bytes()
+        ],
+        bump,
+    )]
+    pub mandate: Account<'info, Mandate>,
+    #[account(mut)]
+    pub previous_mandate: Option<Account<'info, Mandate>>,
+    pub system_program: Program<'info, System>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn handle_create_mandate(
+    ctx: Context<CreateMandate>,
+    agent: Pubkey,
+    target_vault: Pubkey,
+    allowed_mint: Pubkey,
+    nonce: u64,
+    max_amount: u64,
+    expires_at: i64,
+    compliance_enforcer: Option<Pubkey>,
+    sas_credential: Option<Pubkey>,
+    sas_schema: Option<Pubkey>,
+) -> Result<()> {
+    // Reject blank (all-zero) addresses on any required or optional pubkey.
+    require!(
+        agent != Pubkey::default()
+            && target_vault != Pubkey::default()
+            && allowed_mint != Pubkey::default()
+            && compliance_enforcer != Some(Pubkey::default())
+            && sas_credential != Some(Pubkey::default())
+            && sas_schema != Some(Pubkey::default()),
+        ErrorCode::InvalidPubkey
+    );
+
+    // Spend cap must be strictly greater than zero.
+    require!(max_amount > 0, ErrorCode::InvalidMaxAmount);
+
+    // Expiry must be strictly in the future according to Solana's onchain clock.
+    let now = Clock::get()?.unix_timestamp;
+    require!(expires_at > now, ErrorCode::InvalidExpiry);
+    
+    // SAS KYC must have both credential and schema set, or both omitted.
+    require!(
+        sas_credential.is_some() == sas_schema.is_some(),
+        ErrorCode::InvalidSasConfig
+    );
+
+    // Enforce sequential nonces and auto-revoke the previous mandate when replacing one.
+    let principal_key = ctx.accounts.principal.key();
+    if nonce == 0 {
+        require!(
+            ctx.accounts.previous_mandate.is_none(),
+            ErrorCode::InvalidPreviousMandate
+        );
+    } else {
+        let prev = ctx
+            .accounts
+            .previous_mandate
+            .as_mut()
+            .ok_or(ErrorCode::InvalidPreviousMandate)?;
+
+        let prev_nonce_bytes = (nonce - 1).to_le_bytes();
+        let (expected_prev, expected_bump) = Pubkey::find_program_address(
+            &[
+                MANDATE_SEED,
+                principal_key.as_ref(),
+                agent.as_ref(),
+                target_vault.as_ref(),
+                allowed_mint.as_ref(),
+                &prev_nonce_bytes,
+            ],
+            ctx.program_id,
+        );
+
+        require!(
+            prev.key() == expected_prev && prev.bump == expected_bump,
+            ErrorCode::InvalidPreviousMandate
+        );
+
+        if !prev.revoked {
+            prev.revoked = true;
+            emit!(MandateRevoked {
+                mandate: prev.key(),
+                principal: prev.principal,
+                agent: prev.agent,
+                target_vault: prev.target_vault,
+                spent: prev.spent,
+                timestamp: now,
+            });
+        }
+    }
+
+    // Initialize the new mandate account state.
+    ctx.accounts.mandate.set_inner(Mandate {
+        principal: principal_key,
+        agent,
+        target_vault,
+        allowed_mint,
+        nonce,
+        max_amount,
+        spent: 0,
+        expires_at,
+        compliance_enforcer,
+        sas_credential,
+        sas_schema,
+        frozen: false,
+        revoked: false,
+        created_at: now,
+        bump: ctx.bumps.mandate,
+    });
+
+    // Emit an onchain audit event for the newly created mandate.
+    emit!(MandateCreated {
+        mandate: ctx.accounts.mandate.key(),
+        principal: principal_key,
+        agent,
+        target_vault,
+        allowed_mint,
+        nonce,
+        max_amount,
+        expires_at,
+        compliance_enforcer,
+        sas_credential,
+        sas_schema,
+        timestamp: now,
+    });
+
+    Ok(())
+}
