@@ -14,11 +14,16 @@ use crate::events::{MandateCreated, MandateRevoked};
     nonce: u64,
 )]
 pub struct CreateMandate<'info> {
+    // Funds rent for the new Mandate PDA; may match `principal` or be a separate fee sponsor.
     #[account(mut)]
+    pub payer: Signer<'info>,
+
+    // Investor who authorizes and owns the mandate; kept read-only for multisig/PDA principals.
     pub principal: Signer<'info>,
+
     #[account(
         init,
-        payer = principal,
+        payer = payer,
         space = Mandate::DISCRIMINATOR.len() + Mandate::INIT_SPACE,
         seeds = [
             MANDATE_SEED, 
@@ -88,7 +93,10 @@ pub fn handle_create_mandate(
             .as_mut()
             .ok_or(ErrorCode::InvalidPreviousMandate)?;
 
-        let prev_nonce_bytes = (nonce - 1).to_le_bytes();
+        let prev_nonce_bytes = nonce
+            .checked_sub(1)
+            .ok_or(ErrorCode::InvalidPreviousMandate)?
+            .to_le_bytes();
         let (expected_prev, expected_bump) = Pubkey::find_program_address(
             &[
                 MANDATE_SEED,

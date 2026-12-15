@@ -68,9 +68,41 @@ pub fn derive_event_authority_pda() -> Pubkey {
     Pubkey::find_program_address(&[b"__event_authority"], &assetwright_mandates::id()).0
 }
 
-/// Builds a `create_mandate` instruction ready to submit to LiteSVM.
+/// Builds a `create_mandate` instruction where `principal` also pays rent.
 #[allow(clippy::too_many_arguments)]
 pub fn build_create_mandate_ix(
+    principal: Pubkey,
+    agent: Pubkey,
+    target_vault: Pubkey,
+    allowed_mint: Pubkey,
+    nonce: u64,
+    max_amount: u64,
+    expires_at: i64,
+    compliance_enforcer: Option<Pubkey>,
+    sas_credential: Option<Pubkey>,
+    sas_schema: Option<Pubkey>,
+    previous_mandate: Option<Pubkey>,
+) -> Instruction {
+    build_create_mandate_ix_with_payer(
+        principal,
+        principal,
+        agent,
+        target_vault,
+        allowed_mint,
+        nonce,
+        max_amount,
+        expires_at,
+        compliance_enforcer,
+        sas_credential,
+        sas_schema,
+        previous_mandate,
+    )
+}
+
+/// Builds a `create_mandate` instruction with an explicit `payer` separate from `principal`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_create_mandate_ix_with_payer(
+    payer: Pubkey,
     principal: Pubkey,
     agent: Pubkey,
     target_vault: Pubkey,
@@ -101,6 +133,7 @@ pub fn build_create_mandate_ix(
     .data();
 
     let accounts = assetwright_mandates::accounts::CreateMandate {
+        payer,
         principal,
         mandate,
         previous_mandate,

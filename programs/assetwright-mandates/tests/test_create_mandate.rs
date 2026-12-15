@@ -3,9 +3,11 @@ mod common;
 use anchor_lang::prelude::Pubkey;
 use assetwright_mandates::error::ErrorCode;
 use common::{
-    assert_anchor_error, build_create_mandate_ix, create_funded_keypair, derive_mandate_pda,
-    fetch_mandate, send_tx, setup_svm, DEFAULT_NOW, ONE_DAY_SECS,
+    assert_anchor_error, build_create_mandate_ix, build_create_mandate_ix_with_payer,
+    create_funded_keypair, derive_mandate_pda, fetch_mandate, send_tx, setup_svm, DEFAULT_NOW,
+    ONE_DAY_SECS,
 };
+use solana_keypair::Keypair;
 use solana_signer::Signer;
 
 // Creates a fresh nonce 0 mandate and verifies all fields are initialized correctly.
@@ -417,9 +419,10 @@ fn test_reject_unauthorized_principal_signer() {
     let mint = Pubkey::new_unique();
     let (pda, _) = derive_mandate_pda(&victim.pubkey(), &agent, &vault, &mint, 0);
 
-    // Build an instruction naming `victim` as principal, but mark principal as non-signer
-    // and pay/sign the transaction with `attacker` instead.
-    let mut ix = build_create_mandate_ix(
+    // Build an instruction where `attacker` pays rent and names `victim` as principal,
+    // but strip `victim`'s signer flag so only `attacker` signs.
+    let mut ix = build_create_mandate_ix_with_payer(
+        attacker.pubkey(),
         victim.pubkey(),
         agent,
         vault,
@@ -432,9 +435,43 @@ fn test_reject_unauthorized_principal_signer() {
         None,
         None,
     );
-    ix.accounts[0].is_signer = false;
+    ix.accounts[1].is_signer = false;
 
     let res = send_tx(&mut svm, &[ix], &attacker, &[&attacker]);
     assert!(res.is_err(), "expected missing principal signature to fail");
     assert!(svm.get_account(&pda).is_none());
+}
+
+// Allows a separate sponsor wallet to pay rent while an unfunded principal signs authorization.
+#[test]
+fn test_create_mandate_with_separate_rent_payer() {
+    let mut svm = setup_svm();
+    let sponsor = create_funded_keypair(&mut svm);
+    let unfunded_principal = Keypair::new(); // 0 SOL balance
+    let agent = Pubkey::new_unique();
+    let vault = Pubkey::new_unique();
+    let mint = Pubkey::new_unique();
+    let (pda, _) = derive_mandate_pda(&unfunded_principal.pubkey(), &agent, &vault, &mint, 0);
+
+    let ix = build_create_mandate_ix_with_payer(
+        sponsor.pubkey(),
+        unfunded_principal.pubkey(),
+        agent,
+        vault,
+        mint,
+        0,
+        5_000,
+        DEFAULT_NOW + ONE_DAY_SECS,
+        None,
+        None,
+        None,
+        None,
+    );
+
+    let res = send_tx(&mut svm, &[ix], &sponsor, &[&sponsor, &unfunded_principal]);
+    assert!(res.is_ok(), "sponsored create_mandate failed: {:?}", res.err());
+
+    let mandate = fetch_mandate(&svm, &pda);
+    assert_eq!(mandate.principal, unfunded_principal.pubkey());
+    assert_eq!(mandate.max_amount, 5_000);
 }
