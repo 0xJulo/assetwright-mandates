@@ -68,4 +68,25 @@ pub mod assetwright_mandates {
             new_expires_at,
         )
     }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn verify_and_record(
+        ctx: Context<VerifyAndRecord>,
+        principal: Pubkey,
+        amount: u64,
+        token_mint: Pubkey,
+        required_compliance_enforcer: Option<Pubkey>,
+        required_sas_credential: Option<Pubkey>,
+        required_sas_schema: Option<Pubkey>,
+    ) -> Result<()> {
+        crate::instructions::verify_and_record::handle_verify_and_record(
+            ctx,
+            principal,
+            amount,
+            token_mint,
+            required_compliance_enforcer,
+            required_sas_credential,
+            required_sas_schema,
+        )
+    }
 }
