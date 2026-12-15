@@ -55,4 +55,16 @@ pub mod assetwright_mandates {
     pub fn unfreeze_mandate(ctx: Context<UnfreezeMandate>) -> Result<()> {
         crate::instructions::unfreeze_mandate::handle_unfreeze_mandate(ctx)
     }
+
+    pub fn update_mandate(
+        ctx: Context<UpdateMandate>,
+        new_max_amount: Option<u64>,
+        new_expires_at: Option<i64>,
+    ) -> Result<()> {
+        crate::instructions::update_mandate::handle_update_mandate(
+            ctx,
+            new_max_amount,
+            new_expires_at,
+        )
+    }
 }
