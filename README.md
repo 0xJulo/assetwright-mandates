@@ -93,7 +93,7 @@ cargo clippy --lib -- -D warnings
 - [x] Verified Solana Attestation Service (SAS) `Attestation` account byte layout
 - [x] Core `Mandate` state, custom errors, events, and `create_mandate` instruction
 - [x] LiteSVM unit test suite for `create_mandate`
-- [ ] Lifecycle instructions (`update_mandate`, `revoke_mandate`, `freeze_mandate`, `unfreeze_mandate`) + tests
+- [x] Lifecycle instructions (`update_mandate`, `revoke_mandate`, `freeze_mandate`, `unfreeze_mandate`) + tests
 - [ ] `verify_and_record` CPI instruction (with SAS KYC verification) & `mock-rwa-vault` integration
 - [ ] TypeScript SDK (`@assetwright/mandates` on `@solana/kit`)
 - [ ] End-to-end Surfpool test suite

@@ -4,7 +4,7 @@ use anchor_lang::{
     error::ERROR_CODE_OFFSET,
     prelude::{Clock, Pubkey},
     solana_program::{instruction::Instruction, system_program},
-    AccountDeserialize, InstructionData, ToAccountMetas,
+    AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
 };
 use assetwright_mandates::{
     constants::MANDATE_SEED, error::ErrorCode, state::Mandate,
@@ -106,6 +106,86 @@ pub fn build_create_mandate_ix(
     Instruction::new_with_bytes(program_id, &data, accounts)
 }
 
+/// Builds a `revoke_mandate` instruction ready to submit to LiteSVM.
+pub fn build_revoke_mandate_ix(principal: Pubkey, mandate: Pubkey) -> Instruction {
+    let program_id = assetwright_mandates::id();
+    let data = assetwright_mandates::instruction::RevokeMandate {}.data();
+    let accounts = assetwright_mandates::accounts::RevokeMandate { principal, mandate }
+        .to_account_metas(None);
+
+    Instruction::new_with_bytes(program_id, &data, accounts)
+}
+
+/// Builds a `freeze_mandate` instruction ready to submit to LiteSVM.
+pub fn build_freeze_mandate_ix(compliance_enforcer: Pubkey, mandate: Pubkey) -> Instruction {
+    let program_id = assetwright_mandates::id();
+    let data = assetwright_mandates::instruction::FreezeMandate {}.data();
+    let accounts = assetwright_mandates::accounts::FreezeMandate {
+        compliance_enforcer,
+        mandate,
+    }
+    .to_account_metas(None);
+
+    Instruction::new_with_bytes(program_id, &data, accounts)
+}
+
+/// Builds an `unfreeze_mandate` instruction ready to submit to LiteSVM.
+pub fn build_unfreeze_mandate_ix(compliance_enforcer: Pubkey, mandate: Pubkey) -> Instruction {
+    let program_id = assetwright_mandates::id();
+    let data = assetwright_mandates::instruction::UnfreezeMandate {}.data();
+    let accounts = assetwright_mandates::accounts::UnfreezeMandate {
+        compliance_enforcer,
+        mandate,
+    }
+    .to_account_metas(None);
+
+    Instruction::new_with_bytes(program_id, &data, accounts)
+}
+
+/// Builds an `update_mandate` instruction ready to submit to LiteSVM.
+pub fn build_update_mandate_ix(
+    principal: Pubkey,
+    mandate: Pubkey,
+    new_max_amount: Option<u64>,
+    new_expires_at: Option<i64>,
+) -> Instruction {
+    let program_id = assetwright_mandates::id();
+    let data = assetwright_mandates::instruction::UpdateMandate {
+        new_max_amount,
+        new_expires_at,
+    }
+    .data();
+    let accounts = assetwright_mandates::accounts::UpdateMandate { principal, mandate }
+        .to_account_metas(None);
+
+    Instruction::new_with_bytes(program_id, &data, accounts)
+}
+
+/// Moves LiteSVM's onchain Clock sysvar to a new Unix timestamp.
+pub fn warp_clock(svm: &mut LiteSVM, unix_timestamp: i64) {
+    let mut clock = svm.get_sysvar::<Clock>();
+    clock.unix_timestamp = unix_timestamp;
+    svm.set_sysvar(&clock);
+}
+
+/// Sets a Mandate account's `spent` field directly in LiteSVM to test cap clamping and history preservation.
+pub fn set_mandate_spent(svm: &mut LiteSVM, address: &Pubkey, spent: u64) {
+    let mut account = svm
+        .get_account(address)
+        .expect("mandate account should exist");
+    let mut data_slice: &[u8] = &account.data;
+    let mut mandate =
+        Mandate::try_deserialize(&mut data_slice).expect("account should deserialize as Mandate");
+    mandate.spent = spent;
+
+    let mut buf = Vec::with_capacity(account.data.len());
+    mandate
+        .try_serialize(&mut buf)
+        .expect("mandate should serialize");
+    account.data[..buf.len()].copy_from_slice(&buf);
+    svm.set_account(*address, account).unwrap();
+}
+
 /// Signs and sends one or more instructions in a single LiteSVM transaction.
 pub fn send_tx(
     svm: &mut LiteSVM,
@@ -113,6 +193,8 @@ pub fn send_tx(
     payer: &Keypair,
     signers: &[&Keypair],
 ) -> TransactionResult {
+    // Rotate blockhash so back-to-back identical instructions aren't deduplicated as AlreadyProcessed.
+    svm.expire_blockhash();
     let blockhash = svm.latest_blockhash();
     let msg = Message::new_with_blockhash(ixs, Some(&payer.pubkey()), &blockhash);
     let tx = VersionedTransaction::try_new(VersionedMessage::Legacy(msg), signers).unwrap();
