@@ -137,13 +137,14 @@ pub fn handle_create_mandate(
         max_amount,
         spent: 0,
         expires_at,
+        created_at: now,
+        frozen: false,
+        revoked: false,
+        bump: ctx.bumps.mandate,
+        _reserved: [0u8; 32],
         compliance_enforcer,
         sas_credential,
         sas_schema,
-        frozen: false,
-        revoked: false,
-        created_at: now,
-        bump: ctx.bumps.mandate,
     });
 
     // Emit a self-CPI audit event for the newly created mandate.

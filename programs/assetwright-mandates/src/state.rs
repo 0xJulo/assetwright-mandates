@@ -11,11 +11,13 @@ pub struct Mandate {
     pub max_amount: u64,
     pub spent: u64,
     pub expires_at: i64,
+    pub created_at: i64,
+    pub frozen: bool,
+    pub revoked: bool,
+    pub bump: u8,
+    pub _reserved: [u8; 32],
+    // Variable-size Borsh Option<Pubkey> fields placed last so fixed fields keep stable offsets.
     pub compliance_enforcer: Option<Pubkey>,
     pub sas_credential: Option<Pubkey>,
     pub sas_schema: Option<Pubkey>,
-    pub frozen: bool,
-    pub revoked: bool,
-    pub created_at: i64,
-    pub bump: u8,
 }
