@@ -47,4 +47,12 @@ pub mod assetwright_mandates {
     pub fn revoke_mandate(ctx: Context<RevokeMandate>) -> Result<()> {
         crate::instructions::revoke_mandate::handle_revoke_mandate(ctx)
     }
+
+    pub fn freeze_mandate(ctx: Context<FreezeMandate>) -> Result<()> {
+        crate::instructions::freeze_mandate::handle_freeze_mandate(ctx)
+    }
+
+    pub fn unfreeze_mandate(ctx: Context<UnfreezeMandate>) -> Result<()> {
+        crate::instructions::unfreeze_mandate::handle_unfreeze_mandate(ctx)
+    }
 }

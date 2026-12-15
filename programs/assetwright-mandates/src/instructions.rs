@@ -1,5 +1,9 @@
 pub mod create_mandate;
+pub mod freeze_mandate;
 pub mod revoke_mandate;
+pub mod unfreeze_mandate;
 
 pub use create_mandate::*;
+pub use freeze_mandate::*;
 pub use revoke_mandate::*;
+pub use unfreeze_mandate::*;
