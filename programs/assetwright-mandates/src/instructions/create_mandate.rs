@@ -104,6 +104,9 @@ pub fn handle_create_mandate(
             ErrorCode::InvalidPreviousMandate
         );
 
+        // Block replacing a mandate while it is under an active compliance freeze.
+        require!(!prev.frozen, ErrorCode::MandateFrozen);
+
         if !prev.revoked {
             prev.revoked = true;
             emit!(MandateRevoked {

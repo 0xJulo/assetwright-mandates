@@ -137,7 +137,8 @@ fn test_reject_invalid_freeze_and_unfreeze_transitions() {
     let res = send_tx(&mut svm, &[freeze_2], &enforcer, &[&enforcer]);
     assert_anchor_error(&res, ErrorCode::MandateAlreadyFrozen);
 
-    // Principal revokes the frozen mandate; thereafter neither freeze nor unfreeze is allowed.
+    // Principal revokes the frozen mandate; re-freezing must fail with MandateRevoked,
+    // while unfreezing is permitted to clear the compliance hold (keeping revoked = true).
     let revoke_ix = build_revoke_mandate_ix(principal.pubkey(), pda);
     assert!(send_tx(&mut svm, &[revoke_ix], &principal, &[&principal]).is_ok());
 
@@ -146,8 +147,64 @@ fn test_reject_invalid_freeze_and_unfreeze_transitions() {
     assert_anchor_error(&res, ErrorCode::MandateRevoked);
 
     let unfreeze_revoked = build_unfreeze_mandate_ix(enforcer.pubkey(), pda);
-    let res = send_tx(&mut svm, &[unfreeze_revoked], &enforcer, &[&enforcer]);
-    assert_anchor_error(&res, ErrorCode::MandateRevoked);
+    assert!(send_tx(&mut svm, &[unfreeze_revoked], &enforcer, &[&enforcer]).is_ok());
+
+    let after_clear = fetch_mandate(&svm, &pda);
+    assert!(after_clear.revoked);
+    assert!(!after_clear.frozen);
+
+    // Once cleared, unfreezing again must fail with MandateNotFrozen.
+    let unfreeze_again = build_unfreeze_mandate_ix(enforcer.pubkey(), pda);
+    let res = send_tx(&mut svm, &[unfreeze_again], &enforcer, &[&enforcer]);
+    assert_anchor_error(&res, ErrorCode::MandateNotFrozen);
+}
+
+// Blocks replacing a frozen mandate (even if revoked first) until the compliance enforcer unfreezes it.
+#[test]
+fn test_reject_replacing_frozen_mandate_until_unfrozen() {
+    let mut svm = setup_svm();
+    let principal = create_funded_keypair(&mut svm);
+    let enforcer = create_funded_keypair(&mut svm);
+    let (pda_0, agent, vault, mint, expires_at) =
+        create_active_mandate(&mut svm, &principal, Some(enforcer.pubkey()));
+    let (pda_1, _) = derive_mandate_pda(&principal.pubkey(), &agent, &vault, &mint, 1);
+
+    // Compliance enforcer freezes nonce 0.
+    let freeze_ix = build_freeze_mandate_ix(enforcer.pubkey(), pda_0);
+    assert!(send_tx(&mut svm, &[freeze_ix], &enforcer, &[&enforcer]).is_ok());
+
+    // Direct replacement with nonce 1 must fail with MandateFrozen.
+    let replace_ix = build_create_mandate_ix(
+        principal.pubkey(),
+        agent,
+        vault,
+        mint,
+        1,
+        5_000,
+        expires_at,
+        Some(enforcer.pubkey()),
+        None,
+        None,
+        Some(pda_0),
+    );
+    let res = send_tx(&mut svm, &[replace_ix.clone()], &principal, &[&principal]);
+    assert_anchor_error(&res, ErrorCode::MandateFrozen);
+
+    // Even if the principal revokes nonce 0 first, replacement must still fail while frozen.
+    let revoke_ix = build_revoke_mandate_ix(principal.pubkey(), pda_0);
+    assert!(send_tx(&mut svm, &[revoke_ix], &principal, &[&principal]).is_ok());
+
+    let res = send_tx(&mut svm, &[replace_ix.clone()], &principal, &[&principal]);
+    assert_anchor_error(&res, ErrorCode::MandateFrozen);
+
+    // Once compliance clears the freeze hold, nonce 0 stays revoked and nonce 1 succeeds.
+    let unfreeze_ix = build_unfreeze_mandate_ix(enforcer.pubkey(), pda_0);
+    assert!(send_tx(&mut svm, &[unfreeze_ix], &enforcer, &[&enforcer]).is_ok());
+
+    assert!(send_tx(&mut svm, &[replace_ix], &principal, &[&principal]).is_ok());
+    assert!(fetch_mandate(&svm, &pda_0).revoked);
+    assert!(!fetch_mandate(&svm, &pda_1).revoked);
+    assert!(!fetch_mandate(&svm, &pda_1).frozen);
 }
 
 // Rejects freeze/unfreeze calls when no enforcer is set or when signed by any other wallet.

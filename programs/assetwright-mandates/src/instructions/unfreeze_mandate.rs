@@ -37,8 +37,8 @@ pub fn handle_unfreeze_mandate(ctx: Context<UnfreezeMandate>) -> Result<()> {
         ErrorCode::UnauthorizedComplianceEnforcer
     );
 
-    // Reject unfreezing revoked or non-frozen mandates.
-    require!(!mandate.revoked, ErrorCode::MandateRevoked);
+    // Reject if not currently frozen; clearing a freeze on a revoked mandate leaves it revoked
+    // while allowing the principal to issue a replacement nonce once compliance clears the hold.
     require!(mandate.frozen, ErrorCode::MandateNotFrozen);
 
     // Clear the freeze flag in place while preserving spend history and settings.
