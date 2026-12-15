@@ -43,4 +43,8 @@ pub mod assetwright_mandates {
             sas_schema,
         )
     }
+
+    pub fn revoke_mandate(ctx: Context<RevokeMandate>) -> Result<()> {
+        crate::instructions::revoke_mandate::handle_revoke_mandate(ctx)
+    }
 }
