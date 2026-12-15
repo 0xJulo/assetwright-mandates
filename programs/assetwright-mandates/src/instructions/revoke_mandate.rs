@@ -5,6 +5,7 @@ use crate::error::ErrorCode;
 use crate::events::MandateRevoked;
 use crate::state::Mandate;
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct RevokeMandate<'info> {
     pub principal: Signer<'info>,
@@ -36,14 +37,15 @@ pub fn handle_revoke_mandate(ctx: Context<RevokeMandate>) -> Result<()> {
     mandate.revoked = true;
 
     let now = Clock::get()?.unix_timestamp;
-    emit!(MandateRevoked {
+    let event = MandateRevoked {
         mandate: mandate.key(),
         principal: mandate.principal,
         agent: mandate.agent,
         target_vault: mandate.target_vault,
         spent: mandate.spent,
         timestamp: now,
-    });
+    };
+    emit_cpi!(event);
 
     Ok(())
 }

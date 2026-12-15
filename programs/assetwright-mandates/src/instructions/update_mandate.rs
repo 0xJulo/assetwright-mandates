@@ -5,6 +5,7 @@ use crate::error::ErrorCode;
 use crate::events::MandateUpdated;
 use crate::state::Mandate;
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct UpdateMandate<'info> {
     pub principal: Signer<'info>,
@@ -64,7 +65,7 @@ pub fn handle_update_mandate(
         mandate.expires_at = expires_at;
     }
 
-    emit!(MandateUpdated {
+    let event = MandateUpdated {
         mandate: mandate.key(),
         principal: mandate.principal,
         old_max_amount,
@@ -72,7 +73,8 @@ pub fn handle_update_mandate(
         old_expires_at,
         new_expires_at: mandate.expires_at,
         timestamp: now,
-    });
+    };
+    emit_cpi!(event);
 
     Ok(())
 }

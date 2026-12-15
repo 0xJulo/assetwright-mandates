@@ -5,6 +5,7 @@ use crate::error::ErrorCode;
 use crate::events::MandateUnfrozen;
 use crate::state::Mandate;
 
+#[event_cpi]
 #[derive(Accounts)]
 pub struct UnfreezeMandate<'info> {
     pub compliance_enforcer: Signer<'info>,
@@ -45,14 +46,15 @@ pub fn handle_unfreeze_mandate(ctx: Context<UnfreezeMandate>) -> Result<()> {
     mandate.frozen = false;
 
     let now = Clock::get()?.unix_timestamp;
-    emit!(MandateUnfrozen {
+    let event = MandateUnfrozen {
         mandate: mandate.key(),
         principal: mandate.principal,
         agent: mandate.agent,
         target_vault: mandate.target_vault,
         compliance_enforcer: enforcer_key,
         timestamp: now,
-    });
+    };
+    emit_cpi!(event);
 
     Ok(())
 }

@@ -5,6 +5,7 @@ use crate::state::Mandate;
 use crate::error::ErrorCode;
 use crate::events::{MandateCreated, MandateRevoked};
 
+#[event_cpi]
 #[derive(Accounts)]
 #[instruction(
     agent: Pubkey, 
@@ -74,6 +75,7 @@ pub fn handle_create_mandate(
 
     // Enforce sequential nonces and auto-revoke the previous mandate when replacing one.
     let principal_key = ctx.accounts.principal.key();
+    let mut auto_revoked_event: Option<MandateRevoked> = None;
     if nonce == 0 {
         require!(
             ctx.accounts.previous_mandate.is_none(),
@@ -109,7 +111,7 @@ pub fn handle_create_mandate(
 
         if !prev.revoked {
             prev.revoked = true;
-            emit!(MandateRevoked {
+            auto_revoked_event = Some(MandateRevoked {
                 mandate: prev.key(),
                 principal: prev.principal,
                 agent: prev.agent,
@@ -120,7 +122,12 @@ pub fn handle_create_mandate(
         }
     }
 
+    if let Some(revoked_event) = auto_revoked_event {
+        emit_cpi!(revoked_event);
+    }
+
     // Initialize the new mandate account state.
+    let mandate_key = ctx.accounts.mandate.key();
     ctx.accounts.mandate.set_inner(Mandate {
         principal: principal_key,
         agent,
@@ -139,9 +146,9 @@ pub fn handle_create_mandate(
         bump: ctx.bumps.mandate,
     });
 
-    // Emit an onchain audit event for the newly created mandate.
-    emit!(MandateCreated {
-        mandate: ctx.accounts.mandate.key(),
+    // Emit a self-CPI audit event for the newly created mandate.
+    emit_cpi!(MandateCreated {
+        mandate: mandate_key,
         principal: principal_key,
         agent,
         target_vault,

@@ -63,6 +63,11 @@ pub fn derive_mandate_pda(
     )
 }
 
+/// Derives Anchor's canonical `__event_authority` PDA used by `emit_cpi!`.
+pub fn derive_event_authority_pda() -> Pubkey {
+    Pubkey::find_program_address(&[b"__event_authority"], &assetwright_mandates::id()).0
+}
+
 /// Builds a `create_mandate` instruction ready to submit to LiteSVM.
 #[allow(clippy::too_many_arguments)]
 pub fn build_create_mandate_ix(
@@ -100,6 +105,8 @@ pub fn build_create_mandate_ix(
         mandate,
         previous_mandate,
         system_program: system_program::ID,
+        event_authority: derive_event_authority_pda(),
+        program: program_id,
     }
     .to_account_metas(None);
 
@@ -110,8 +117,13 @@ pub fn build_create_mandate_ix(
 pub fn build_revoke_mandate_ix(principal: Pubkey, mandate: Pubkey) -> Instruction {
     let program_id = assetwright_mandates::id();
     let data = assetwright_mandates::instruction::RevokeMandate {}.data();
-    let accounts = assetwright_mandates::accounts::RevokeMandate { principal, mandate }
-        .to_account_metas(None);
+    let accounts = assetwright_mandates::accounts::RevokeMandate {
+        principal,
+        mandate,
+        event_authority: derive_event_authority_pda(),
+        program: program_id,
+    }
+    .to_account_metas(None);
 
     Instruction::new_with_bytes(program_id, &data, accounts)
 }
@@ -123,6 +135,8 @@ pub fn build_freeze_mandate_ix(compliance_enforcer: Pubkey, mandate: Pubkey) -> 
     let accounts = assetwright_mandates::accounts::FreezeMandate {
         compliance_enforcer,
         mandate,
+        event_authority: derive_event_authority_pda(),
+        program: program_id,
     }
     .to_account_metas(None);
 
@@ -136,6 +150,8 @@ pub fn build_unfreeze_mandate_ix(compliance_enforcer: Pubkey, mandate: Pubkey) -
     let accounts = assetwright_mandates::accounts::UnfreezeMandate {
         compliance_enforcer,
         mandate,
+        event_authority: derive_event_authority_pda(),
+        program: program_id,
     }
     .to_account_metas(None);
 
@@ -155,8 +171,13 @@ pub fn build_update_mandate_ix(
         new_expires_at,
     }
     .data();
-    let accounts = assetwright_mandates::accounts::UpdateMandate { principal, mandate }
-        .to_account_metas(None);
+    let accounts = assetwright_mandates::accounts::UpdateMandate {
+        principal,
+        mandate,
+        event_authority: derive_event_authority_pda(),
+        program: program_id,
+    }
+    .to_account_metas(None);
 
     Instruction::new_with_bytes(program_id, &data, accounts)
 }
