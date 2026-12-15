@@ -1,11 +1,14 @@
 mod common;
 
 use anchor_lang::prelude::Pubkey;
-use assetwright_mandates::error::ErrorCode;
+use assetwright_mandates::{
+    error::ErrorCode,
+    events::{MandateCreated, MandateRevoked},
+};
 use common::{
     assert_anchor_error, build_create_mandate_ix, build_create_mandate_ix_with_payer,
-    create_funded_keypair, derive_mandate_pda, fetch_mandate, send_tx, setup_svm, DEFAULT_NOW,
-    ONE_DAY_SECS,
+    build_revoke_mandate_ix, create_funded_keypair, derive_mandate_pda, extract_cpi_events,
+    fetch_mandate, send_tx, setup_svm, DEFAULT_NOW, ONE_DAY_SECS,
 };
 use solana_keypair::Keypair;
 use solana_signer::Signer;
@@ -474,4 +477,177 @@ fn test_create_mandate_with_separate_rent_payer() {
     let mandate = fetch_mandate(&svm, &pda);
     assert_eq!(mandate.principal, unfunded_principal.pubkey());
     assert_eq!(mandate.max_amount, 5_000);
+}
+
+// Succeeds even if an attacker pre-funds the target Mandate PDA with lamports beforehand.
+#[test]
+fn test_create_mandate_succeeds_when_pda_is_prefunded() {
+    let mut svm = setup_svm();
+    let principal = create_funded_keypair(&mut svm);
+    let agent = Pubkey::new_unique();
+    let vault = Pubkey::new_unique();
+    let mint = Pubkey::new_unique();
+    let (pda, _) = derive_mandate_pda(&principal.pubkey(), &agent, &vault, &mint, 0);
+
+    // Simulate lamport griefing by pre-funding the uninitialized PDA with 0.001 SOL.
+    svm.airdrop(&pda, 1_000_000).unwrap();
+
+    let ix = build_create_mandate_ix(
+        principal.pubkey(),
+        agent,
+        vault,
+        mint,
+        0,
+        5_000,
+        DEFAULT_NOW + ONE_DAY_SECS,
+        None,
+        None,
+        None,
+        None,
+    );
+    let res = send_tx(&mut svm, &[ix], &principal, &[&principal]);
+    assert!(res.is_ok(), "prefunded create_mandate failed: {:?}", res.err());
+    assert_eq!(fetch_mandate(&svm, &pda).max_amount, 5_000);
+}
+
+// Handles multi-nonce chains (0 -> 1 -> 2) and skips duplicate MandateRevoked when previous is already revoked.
+#[test]
+fn test_replace_already_revoked_mandate_and_multi_nonce_chain() {
+    let mut svm = setup_svm();
+    let principal = create_funded_keypair(&mut svm);
+    let agent = Pubkey::new_unique();
+    let vault = Pubkey::new_unique();
+    let mint = Pubkey::new_unique();
+    let expires_at = DEFAULT_NOW + 30 * ONE_DAY_SECS;
+
+    let (pda_0, _) = derive_mandate_pda(&principal.pubkey(), &agent, &vault, &mint, 0);
+    let (pda_1, _) = derive_mandate_pda(&principal.pubkey(), &agent, &vault, &mint, 1);
+    let (pda_2, _) = derive_mandate_pda(&principal.pubkey(), &agent, &vault, &mint, 2);
+
+    // Create nonce 0 and explicitly revoke it.
+    let ix_0 = build_create_mandate_ix(
+        principal.pubkey(),
+        agent,
+        vault,
+        mint,
+        0,
+        5_000,
+        expires_at,
+        None,
+        None,
+        None,
+        None,
+    );
+    assert!(send_tx(&mut svm, &[ix_0], &principal, &[&principal]).is_ok());
+
+    let revoke_0 = build_revoke_mandate_ix(principal.pubkey(), pda_0);
+    assert!(send_tx(&mut svm, &[revoke_0], &principal, &[&principal]).is_ok());
+
+    // Replace already-revoked nonce 0 with nonce 1: must emit MandateCreated only (no duplicate MandateRevoked).
+    let ix_1 = build_create_mandate_ix(
+        principal.pubkey(),
+        agent,
+        vault,
+        mint,
+        1,
+        8_000,
+        expires_at,
+        None,
+        None,
+        None,
+        Some(pda_0),
+    );
+    let meta_1 = send_tx(&mut svm, &[ix_1], &principal, &[&principal]).unwrap();
+    assert_eq!(extract_cpi_events::<MandateRevoked>(&meta_1).len(), 0);
+    let created_1 = extract_cpi_events::<MandateCreated>(&meta_1);
+    assert_eq!(created_1.len(), 1);
+    assert_eq!(created_1[0].nonce, 1);
+
+    // Replace active nonce 1 with nonce 2: must auto-revoke nonce 1 and emit both events.
+    let ix_2 = build_create_mandate_ix(
+        principal.pubkey(),
+        agent,
+        vault,
+        mint,
+        2,
+        12_000,
+        expires_at,
+        None,
+        None,
+        None,
+        Some(pda_1),
+    );
+    let meta_2 = send_tx(&mut svm, &[ix_2], &principal, &[&principal]).unwrap();
+    let revoked_1 = extract_cpi_events::<MandateRevoked>(&meta_2);
+    assert_eq!(revoked_1.len(), 1);
+    assert_eq!(revoked_1[0].mandate, pda_1);
+    let created_2 = extract_cpi_events::<MandateCreated>(&meta_2);
+    assert_eq!(created_2.len(), 1);
+    assert_eq!(created_2[0].mandate, pda_2);
+    assert_eq!(created_2[0].nonce, 2);
+
+    assert!(fetch_mandate(&svm, &pda_1).revoked);
+    assert!(!fetch_mandate(&svm, &pda_2).revoked);
+}
+
+// Rejects previous_mandate PDAs belonging to a different principal, agent, or target vault.
+#[test]
+fn test_reject_previous_mandate_wrong_principal_agent_or_vault() {
+    let mut svm = setup_svm();
+    let principal_a = create_funded_keypair(&mut svm);
+    let principal_b = create_funded_keypair(&mut svm);
+    let agent_a = Pubkey::new_unique();
+    let agent_b = Pubkey::new_unique();
+    let vault_a = Pubkey::new_unique();
+    let vault_b = Pubkey::new_unique();
+    let mint = Pubkey::new_unique();
+    let expires_at = DEFAULT_NOW + ONE_DAY_SECS;
+
+    // Create three valid nonce 0 mandates that each differ on one tuple dimension.
+    let (diff_principal_pda, _) =
+        derive_mandate_pda(&principal_b.pubkey(), &agent_a, &vault_a, &mint, 0);
+    let (diff_agent_pda, _) =
+        derive_mandate_pda(&principal_a.pubkey(), &agent_b, &vault_a, &mint, 0);
+    let (diff_vault_pda, _) =
+        derive_mandate_pda(&principal_a.pubkey(), &agent_a, &vault_b, &mint, 0);
+
+    for (signer, agent, vault) in [
+        (&principal_b, agent_a, vault_a),
+        (&principal_a, agent_b, vault_a),
+        (&principal_a, agent_a, vault_b),
+    ] {
+        let ix = build_create_mandate_ix(
+            signer.pubkey(),
+            agent,
+            vault,
+            mint,
+            0,
+            5_000,
+            expires_at,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert!(send_tx(&mut svm, &[ix], signer, &[signer]).is_ok());
+    }
+
+    // Attempting to create nonce 1 for (principal_a, agent_a, vault_a, mint) with any mismatched previous fails.
+    for wrong_prev in [diff_principal_pda, diff_agent_pda, diff_vault_pda] {
+        let ix = build_create_mandate_ix(
+            principal_a.pubkey(),
+            agent_a,
+            vault_a,
+            mint,
+            1,
+            5_000,
+            expires_at,
+            None,
+            None,
+            None,
+            Some(wrong_prev),
+        );
+        let res = send_tx(&mut svm, &[ix], &principal_a, &[&principal_a]);
+        assert_anchor_error(&res, ErrorCode::InvalidPreviousMandate);
+    }
 }

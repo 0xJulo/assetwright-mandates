@@ -2,9 +2,11 @@
 
 use anchor_lang::{
     error::ERROR_CODE_OFFSET,
+    event::EVENT_IX_TAG_LE,
     prelude::{Clock, Pubkey},
     solana_program::{instruction::Instruction, system_program},
-    AccountDeserialize, AccountSerialize, InstructionData, ToAccountMetas,
+    AccountDeserialize, AccountSerialize, AnchorDeserialize, Discriminator, InstructionData,
+    ToAccountMetas,
 };
 use assetwright_mandates::{
     constants::MANDATE_SEED, error::ErrorCode, state::Mandate,
@@ -281,4 +283,25 @@ pub fn assert_anchor_error(res: &TransactionResult, expected: ErrorCode) {
         actual_err_str,
         err.meta.logs.join("\n")
     );
+}
+
+/// Decodes all Anchor `emit_cpi!` self-CPI events of type `T` from a LiteSVM transaction result.
+pub fn extract_cpi_events<T: Discriminator + AnchorDeserialize>(
+    meta: &litesvm::types::TransactionMetadata,
+) -> Vec<T> {
+    let mut events = Vec::new();
+    for ix_inners in &meta.inner_instructions {
+        for inner in ix_inners {
+            let data = &inner.instruction.data;
+            if data.len() >= 16
+                && data[..8] == *EVENT_IX_TAG_LE
+                && data[8..16] == *T::DISCRIMINATOR
+            {
+                if let Ok(event) = T::try_from_slice(&data[16..]) {
+                    events.push(event);
+                }
+            }
+        }
+    }
+    events
 }

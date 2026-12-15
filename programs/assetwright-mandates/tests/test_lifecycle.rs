@@ -1,12 +1,12 @@
 mod common;
 
-use anchor_lang::prelude::Pubkey;
-use assetwright_mandates::error::ErrorCode;
+use anchor_lang::{prelude::Pubkey, AccountSerialize};
+use assetwright_mandates::{error::ErrorCode, events::MandateUpdated, state::Mandate};
 use common::{
     assert_anchor_error, build_create_mandate_ix, build_freeze_mandate_ix,
     build_revoke_mandate_ix, build_unfreeze_mandate_ix, build_update_mandate_ix,
-    create_funded_keypair, derive_mandate_pda, fetch_mandate, send_tx, set_mandate_spent,
-    setup_svm, warp_clock, DEFAULT_NOW, ONE_DAY_SECS,
+    create_funded_keypair, derive_mandate_pda, extract_cpi_events, fetch_mandate, send_tx,
+    set_mandate_spent, setup_svm, warp_clock, DEFAULT_NOW, ONE_DAY_SECS,
 };
 use litesvm::LiteSVM;
 use solana_keypair::Keypair;
@@ -378,6 +378,153 @@ fn test_reject_update_on_frozen_revoked_or_unauthorized_caller() {
     let update_revoked = build_update_mandate_ix(principal.pubkey(), pda, Some(9_000), None);
     assert_anchor_error(
         &send_tx(&mut svm, &[update_revoked], &principal, &[&principal]),
+        ErrorCode::MandateRevoked,
+    );
+}
+
+// Rejects lifecycle instructions when the genuine authority pubkey is passed with is_signer = false.
+#[test]
+fn test_reject_missing_signer_flags_on_lifecycle_instructions() {
+    let mut svm = setup_svm();
+    let principal = create_funded_keypair(&mut svm);
+    let enforcer = create_funded_keypair(&mut svm);
+    let attacker = create_funded_keypair(&mut svm);
+    let (pda, _, _, _, _) = create_active_mandate(&mut svm, &principal, Some(enforcer.pubkey()));
+
+    // Strip signer bit on update, revoke, and freeze while attacker pays/signs.
+    let mut update_ix = build_update_mandate_ix(principal.pubkey(), pda, Some(9_000), None);
+    update_ix.accounts[0].is_signer = false;
+    assert!(send_tx(&mut svm, &[update_ix], &attacker, &[&attacker]).is_err());
+
+    let mut revoke_ix = build_revoke_mandate_ix(principal.pubkey(), pda);
+    revoke_ix.accounts[0].is_signer = false;
+    assert!(send_tx(&mut svm, &[revoke_ix], &attacker, &[&attacker]).is_err());
+
+    let mut freeze_ix = build_freeze_mandate_ix(enforcer.pubkey(), pda);
+    freeze_ix.accounts[0].is_signer = false;
+    assert!(send_tx(&mut svm, &[freeze_ix], &attacker, &[&attacker]).is_err());
+
+    // Legitimately freeze, then strip signer bit on unfreeze.
+    let real_freeze = build_freeze_mandate_ix(enforcer.pubkey(), pda);
+    assert!(send_tx(&mut svm, &[real_freeze], &enforcer, &[&enforcer]).is_ok());
+
+    let mut unfreeze_ix = build_unfreeze_mandate_ix(enforcer.pubkey(), pda);
+    unfreeze_ix.accounts[0].is_signer = false;
+    assert!(send_tx(&mut svm, &[unfreeze_ix], &attacker, &[&attacker]).is_err());
+    assert!(fetch_mandate(&svm, &pda).frozen);
+}
+
+// Rejects counterfeit foreign-owned accounts containing forged Mandate bytes on lifecycle calls.
+#[test]
+fn test_reject_counterfeit_mandate_account() {
+    let mut svm = setup_svm();
+    let principal = create_funded_keypair(&mut svm);
+    let enforcer = create_funded_keypair(&mut svm);
+    let fake_pda = Pubkey::new_unique();
+
+    // Serialize a genuine-looking Mandate struct into a System-owned fake account.
+    let forged = Mandate {
+        principal: principal.pubkey(),
+        agent: Pubkey::new_unique(),
+        target_vault: Pubkey::new_unique(),
+        allowed_mint: Pubkey::new_unique(),
+        nonce: 0,
+        max_amount: 5_000,
+        spent: 0,
+        expires_at: DEFAULT_NOW + 30 * ONE_DAY_SECS,
+        created_at: DEFAULT_NOW,
+        frozen: false,
+        revoked: false,
+        bump: 255,
+        _reserved: [0u8; 32],
+        compliance_enforcer: Some(enforcer.pubkey()),
+        sas_credential: None,
+        sas_schema: None,
+    };
+    let mut data = Vec::new();
+    forged.try_serialize(&mut data).unwrap();
+    svm.airdrop(&fake_pda, 10_000_000).unwrap();
+    let mut fake_account = svm.get_account(&fake_pda).unwrap();
+    fake_account.data = data;
+    svm.set_account(fake_pda, fake_account).unwrap();
+
+    let update_ix = build_update_mandate_ix(principal.pubkey(), fake_pda, Some(9_000), None);
+    assert!(send_tx(&mut svm, &[update_ix], &principal, &[&principal]).is_err());
+
+    let revoke_ix = build_revoke_mandate_ix(principal.pubkey(), fake_pda);
+    assert!(send_tx(&mut svm, &[revoke_ix], &principal, &[&principal]).is_err());
+
+    let freeze_ix = build_freeze_mandate_ix(enforcer.pubkey(), fake_pda);
+    assert!(send_tx(&mut svm, &[freeze_ix], &enforcer, &[&enforcer]).is_err());
+}
+
+// Verifies MandateUpdated self-CPI event payloads (including clamped caps), expiry-only updates, and unclamped reductions.
+#[test]
+fn test_update_mandate_emits_clamped_event_and_supports_expiry_only() {
+    let mut svm = setup_svm();
+    let principal = create_funded_keypair(&mut svm);
+    let (pda, _, _, _, expires_at) = create_active_mandate(&mut svm, &principal, None);
+    set_mandate_spent(&mut svm, &pda, 1_500);
+
+    // Unclamped cap reduction above spent (5,000 -> 2,500).
+    let reduce_ix = build_update_mandate_ix(principal.pubkey(), pda, Some(2_500), None);
+    let meta = send_tx(&mut svm, &[reduce_ix], &principal, &[&principal]).unwrap();
+    let events = extract_cpi_events::<MandateUpdated>(&meta);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].old_max_amount, 5_000);
+    assert_eq!(events[0].new_max_amount, 2_500);
+    assert_eq!(events[0].old_expires_at, expires_at);
+    assert_eq!(events[0].new_expires_at, expires_at);
+
+    // Clamped cap reduction below spent (2,500 -> requested 1,000, clamped to 1,500).
+    let clamp_ix = build_update_mandate_ix(principal.pubkey(), pda, Some(1_000), None);
+    let meta = send_tx(&mut svm, &[clamp_ix], &principal, &[&principal]).unwrap();
+    let events = extract_cpi_events::<MandateUpdated>(&meta);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].old_max_amount, 2_500);
+    assert_eq!(events[0].new_max_amount, 1_500);
+
+    // Expiry-only update (shortening expiry while still in the future).
+    let shorter_expiry = DEFAULT_NOW + 5 * ONE_DAY_SECS;
+    let expiry_ix = build_update_mandate_ix(principal.pubkey(), pda, None, Some(shorter_expiry));
+    let meta = send_tx(&mut svm, &[expiry_ix], &principal, &[&principal]).unwrap();
+    let events = extract_cpi_events::<MandateUpdated>(&meta);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].old_expires_at, expires_at);
+    assert_eq!(events[0].new_expires_at, shorter_expiry);
+}
+
+// Verifies freezing an expired mandate blocks renewal until unfrozen, and revoking an expired mandate permanently blocks renewal.
+#[test]
+fn test_expired_mandate_freeze_and_revoke_interactions() {
+    let mut svm = setup_svm();
+    let principal = create_funded_keypair(&mut svm);
+    let enforcer = create_funded_keypair(&mut svm);
+    let (pda, _, _, _, expires_at) =
+        create_active_mandate(&mut svm, &principal, Some(enforcer.pubkey()));
+
+    // Warp clock past expiry, then compliance freezes the expired mandate.
+    warp_clock(&mut svm, expires_at + 10);
+    let freeze_ix = build_freeze_mandate_ix(enforcer.pubkey(), pda);
+    assert!(send_tx(&mut svm, &[freeze_ix], &enforcer, &[&enforcer]).is_ok());
+
+    // Principal cannot revive an expired mandate while frozen.
+    let future_expiry = expires_at + 10 * ONE_DAY_SECS;
+    let renew_ix = build_update_mandate_ix(principal.pubkey(), pda, None, Some(future_expiry));
+    assert_anchor_error(
+        &send_tx(&mut svm, &[renew_ix.clone()], &principal, &[&principal]),
+        ErrorCode::MandateFrozen,
+    );
+
+    // Unfreezing lets principal revoke; once revoked, renewal is permanently blocked.
+    let unfreeze_ix = build_unfreeze_mandate_ix(enforcer.pubkey(), pda);
+    assert!(send_tx(&mut svm, &[unfreeze_ix], &enforcer, &[&enforcer]).is_ok());
+
+    let revoke_ix = build_revoke_mandate_ix(principal.pubkey(), pda);
+    assert!(send_tx(&mut svm, &[revoke_ix], &principal, &[&principal]).is_ok());
+
+    assert_anchor_error(
+        &send_tx(&mut svm, &[renew_ix], &principal, &[&principal]),
         ErrorCode::MandateRevoked,
     );
 }
