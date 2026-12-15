@@ -63,6 +63,19 @@ assetwright-mandates/
 
 ---
 
+## Instructions
+
+| Instruction | Description | Source |
+| --- | --- | --- |
+| `create_mandate` | Creates a new Mandate PDA for a `(principal, agent, target_vault, allowed_mint, nonce)` tuple; supports a separate rent payer and auto-revokes `nonce - 1` when replacing a non-frozen mandate. | [`create_mandate.rs`](programs/assetwright-mandates/src/instructions/create_mandate.rs) |
+| `update_mandate` | Updates `max_amount` (clamping to `spent` if lowered below it) and/or `expires_at` in place while preserving `spent` and immutable settings. | [`update_mandate.rs`](programs/assetwright-mandates/src/instructions/update_mandate.rs) |
+| `revoke_mandate` | Permanently marks a mandate as revoked (Principal kill switch) without closing the account or altering spend history. | [`revoke_mandate.rs`](programs/assetwright-mandates/src/instructions/revoke_mandate.rs) |
+| `freeze_mandate` | Temporarily halts an active mandate in an emergency (designated Compliance Enforcer only) without touching user funds. | [`freeze_mandate.rs`](programs/assetwright-mandates/src/instructions/freeze_mandate.rs) |
+| `unfreeze_mandate` | Lifts a compliance freeze hold (designated Compliance Enforcer only), restoring an active mandate or unblocking replacement of a revoked one. | [`unfreeze_mandate.rs`](programs/assetwright-mandates/src/instructions/unfreeze_mandate.rs) |
+| `verify_and_record` | *(Planned)* Direct CPI check called by integrating RWA vaults to validate status, spend cap, expiry, vault compliance policy, and live SAS KYC before recording spend. | *Planned* |
+
+---
+
 ## Local Development
 
 ### Prerequisites
