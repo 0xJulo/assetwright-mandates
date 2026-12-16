@@ -8,7 +8,7 @@ skip-lint = false
 
 [programs.localnet]
 assetwright_mandates = "HkdBtyRFkaqiAbh9Q1xn6sL5QQxixHAAGh8gUnU2nmbS"
-mock-rwa-vault = "GdPXs8w9aPsLbeihxx8DGMEDyhCCEH3sG9CEPcuLFAFi"
+mock_rwa_vault = "GdPXs8w9aPsLbeihxx8DGMEDyhCCEH3sG9CEPcuLFAFi"
 
 [provider]
 cluster = "localnet"

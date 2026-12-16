@@ -14,28 +14,35 @@ pub const SAS_ATTESTATION_MIN_LEN: usize =
     DATA_OFFSET + SIGNER_LEN + EXPIRY_LEN + TOKEN_ACCOUNT_LEN;
 
 /// Verifies a read-only Solana Attestation Service (SAS) account onchain:
-/// ownership, non-closed state, canonical PDA derivation, discriminator, matching fields, and expiry.
+/// ownership, non-closed state, canonical PDA derivation (via cached `sas_bump`),
+/// discriminator, matching fields, and expiry.
+///
+/// Assumes a binary existence-implies-valid SAS KYC schema keyed by `nonce == principal`,
+/// where revocation closes the SAS Attestation PDA (via `close_attestation` / `close_tokenized_attestation`).
 pub fn verify_sas_attestation(
     account: &AccountInfo,
     expected_credential: &Pubkey,
     expected_schema: &Pubkey,
     expected_principal: &Pubkey,
+    sas_bump: u8,
     now: i64,
 ) -> Result<()> {
     // Must be owned by the hardcoded canonical SAS program and still open (funded).
     require_keys_eq!(*account.owner, SAS_PROGRAM_ID, ErrorCode::InvalidSasAttestation);
     require!(account.lamports() > 0, ErrorCode::InvalidSasAttestation);
 
-    // Must match SAS's canonical PDA derivation: ["attestation", credential, schema, nonce].
-    let (expected_pda, _) = Pubkey::find_program_address(
+    // Must match SAS's canonical PDA derivation using the bump cached at mandate creation.
+    let expected_pda = Pubkey::create_program_address(
         &[
             SAS_ATTESTATION_SEED,
             expected_credential.as_ref(),
             expected_schema.as_ref(),
             expected_principal.as_ref(),
+            &[sas_bump],
         ],
         &SAS_PROGRAM_ID,
-    );
+    )
+    .map_err(|_| error!(ErrorCode::InvalidSasAttestation))?;
     require_keys_eq!(*account.key, expected_pda, ErrorCode::InvalidSasAttestation);
 
     let data = account
@@ -99,14 +106,14 @@ pub fn parse_and_validate_sas_bytes(
         ErrorCode::InvalidSasAttestation
     );
 
-    // Expiry of 0 means the attestation never expires; otherwise it must be strictly in the future.
+    // Expiry of 0 means the attestation never expires; otherwise it must be positive and in the future.
     let expiry = i64::from_le_bytes(
         data[expiry_start..expiry_end]
             .try_into()
             .map_err(|_| error!(ErrorCode::InvalidSasAttestation))?,
     );
     if expiry != 0 {
-        require!(now < expiry, ErrorCode::InvalidSasAttestation);
+        require!(expiry > 0 && now < expiry, ErrorCode::InvalidSasAttestation);
     }
 
     Ok(())
@@ -161,7 +168,7 @@ mod tests {
         );
     }
 
-    // Rejects attestations whose expiry is equal to or earlier than current time.
+    // Rejects attestations whose expiry is negative, equal to, or earlier than current time.
     #[test]
     fn test_reject_expired_sas_bytes() {
         let principal = Pubkey::new_unique();
@@ -171,6 +178,13 @@ mod tests {
 
         assert!(parse_and_validate_sas_bytes(&bytes, &cred, &schema, &principal, 2_000).is_err());
         assert!(parse_and_validate_sas_bytes(&bytes, &cred, &schema, &principal, 2_001).is_err());
+
+        for negative in [-1, i64::MIN] {
+            let neg_bytes = build_mock_sas_bytes(0x02, principal, cred, schema, b"ok", negative);
+            assert!(
+                parse_and_validate_sas_bytes(&neg_bytes, &cred, &schema, &principal, -10).is_err()
+            );
+        }
     }
 
     // Rejects wrong discriminators (e.g. Credential 0x00 or Schema 0x01) and mismatched pubkeys.

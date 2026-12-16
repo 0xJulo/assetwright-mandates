@@ -15,7 +15,9 @@ pub struct Mandate {
     pub frozen: bool,
     pub revoked: bool,
     pub bump: u8,
-    pub _reserved: [u8; 32],
+    // Canonical SAS Attestation PDA bump cached at creation to save CU on verify_and_record CPIs.
+    pub sas_bump: u8,
+    pub _reserved: [u8; 31],
     // Variable-size Borsh Option<Pubkey> fields placed last so fixed fields keep stable offsets.
     pub compliance_enforcer: Option<Pubkey>,
     pub sas_credential: Option<Pubkey>,

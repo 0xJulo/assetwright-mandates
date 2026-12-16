@@ -71,6 +71,12 @@ pub fn handle_verify_and_record(
 
     // Enforce any compliance enforcer or SAS KYC policy required by the integrating vault.
     require!(
+        required_compliance_enforcer != Some(Pubkey::default())
+            && required_sas_credential != Some(Pubkey::default())
+            && required_sas_schema != Some(Pubkey::default()),
+        ErrorCode::InvalidPubkey
+    );
+    require!(
         required_sas_credential.is_some() == required_sas_schema.is_some(),
         ErrorCode::InvalidSasConfig
     );
@@ -105,6 +111,7 @@ pub fn handle_verify_and_record(
             &cred,
             &schema,
             &ctx.accounts.mandate.principal,
+            ctx.accounts.mandate.sas_bump,
             now,
         )?;
     }

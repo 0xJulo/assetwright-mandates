@@ -1,6 +1,6 @@
 use anchor_lang::prelude::*;
 
-use crate::constants::MANDATE_SEED;
+use crate::constants::{MANDATE_SEED, SAS_ATTESTATION_SEED, SAS_PROGRAM_ID};
 use crate::state::Mandate;
 use crate::error::ErrorCode;
 use crate::events::{MandateCreated, MandateRevoked};
@@ -134,6 +134,23 @@ pub fn handle_create_mandate(
         emit_cpi!(revoked_event);
     }
 
+    // Cache the canonical SAS Attestation PDA bump once at creation so verify_and_record uses O(1) CU.
+    let sas_bump = match (sas_credential, sas_schema) {
+        (Some(cred), Some(schema)) => {
+            Pubkey::find_program_address(
+                &[
+                    SAS_ATTESTATION_SEED,
+                    cred.as_ref(),
+                    schema.as_ref(),
+                    principal_key.as_ref(),
+                ],
+                &SAS_PROGRAM_ID,
+            )
+            .1
+        }
+        _ => 0,
+    };
+
     // Initialize the new mandate account state.
     let mandate_key = ctx.accounts.mandate.key();
     ctx.accounts.mandate.set_inner(Mandate {
@@ -149,7 +166,8 @@ pub fn handle_create_mandate(
         frozen: false,
         revoked: false,
         bump: ctx.bumps.mandate,
-        _reserved: [0u8; 32],
+        sas_bump,
+        _reserved: [0u8; 31],
         compliance_enforcer,
         sas_credential,
         sas_schema,
