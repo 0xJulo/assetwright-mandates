@@ -9,9 +9,12 @@ use anchor_lang::{
     ToAccountMetas,
 };
 use assetwright_mandates::{
-    constants::MANDATE_SEED, error::ErrorCode, state::Mandate,
+    constants::{MANDATE_SEED, SAS_ATTESTATION_SEED, SAS_PROGRAM_ID},
+    error::ErrorCode,
+    state::Mandate,
 };
 use litesvm::{types::TransactionResult, LiteSVM};
+use mock_rwa_vault::{constants::VAULT_SEED, state::MockVault};
 use solana_keypair::Keypair;
 use solana_message::{Message, VersionedMessage};
 use solana_signer::Signer;
@@ -20,15 +23,22 @@ use solana_transaction::versioned::VersionedTransaction;
 pub const DEFAULT_NOW: i64 = 1_700_000_000;
 pub const ONE_DAY_SECS: i64 = 86_400;
 
-/// Boots a fresh LiteSVM instance with the compiled program loaded and a fixed onchain clock.
+/// Boots a fresh LiteSVM instance with both compiled programs loaded and a fixed onchain clock.
 pub fn setup_svm() -> LiteSVM {
     let mut svm = LiteSVM::new();
-    let program_id = assetwright_mandates::id();
-    let program_bytes = include_bytes!(concat!(
+
+    let mandates_bytes = include_bytes!(concat!(
         env!("CARGO_TARGET_TMPDIR"),
         "/../deploy/assetwright_mandates.so"
     ));
-    svm.add_program(program_id, program_bytes).unwrap();
+    svm.add_program(assetwright_mandates::id(), mandates_bytes)
+        .unwrap();
+
+    let vault_bytes = include_bytes!(concat!(
+        env!("CARGO_TARGET_TMPDIR"),
+        "/../deploy/mock_rwa_vault.so"
+    ));
+    svm.add_program(mock_rwa_vault::id(), vault_bytes).unwrap();
 
     let mut clock = svm.get_sysvar::<Clock>();
     clock.unix_timestamp = DEFAULT_NOW;
@@ -68,6 +78,28 @@ pub fn derive_mandate_pda(
 /// Derives Anchor's canonical `__event_authority` PDA used by `emit_cpi!`.
 pub fn derive_event_authority_pda() -> Pubkey {
     Pubkey::find_program_address(&[b"__event_authority"], &assetwright_mandates::id()).0
+}
+
+/// Derives a `MockVault` PDA and bump seed for a given numeric `vault_id`.
+pub fn derive_mock_vault_pda(vault_id: u64) -> (Pubkey, u8) {
+    Pubkey::find_program_address(&[VAULT_SEED, &vault_id.to_le_bytes()], &mock_rwa_vault::id())
+}
+
+/// Derives the canonical SAS Attestation PDA for a `(credential, schema, nonce)` tuple.
+pub fn derive_sas_attestation_pda(
+    credential: &Pubkey,
+    schema: &Pubkey,
+    nonce: &Pubkey,
+) -> (Pubkey, u8) {
+    Pubkey::find_program_address(
+        &[
+            SAS_ATTESTATION_SEED,
+            credential.as_ref(),
+            schema.as_ref(),
+            nonce.as_ref(),
+        ],
+        &SAS_PROGRAM_ID,
+    )
 }
 
 /// Builds a `create_mandate` instruction where `principal` also pays rent.
@@ -217,6 +249,101 @@ pub fn build_update_mandate_ix(
     Instruction::new_with_bytes(program_id, &data, accounts)
 }
 
+/// Builds a `mock_rwa_vault::initialize_vault` instruction ready to submit to LiteSVM.
+pub fn build_initialize_vault_ix(
+    authority: Pubkey,
+    vault_id: u64,
+    required_compliance_enforcer: Option<Pubkey>,
+    required_sas_credential: Option<Pubkey>,
+    required_sas_schema: Option<Pubkey>,
+) -> Instruction {
+    let program_id = mock_rwa_vault::id();
+    let (vault, _) = derive_mock_vault_pda(vault_id);
+
+    let data = mock_rwa_vault::instruction::InitializeVault {
+        vault_id,
+        required_compliance_enforcer,
+        required_sas_credential,
+        required_sas_schema,
+    }
+    .data();
+    let accounts = mock_rwa_vault::accounts::InitializeVault {
+        authority,
+        vault,
+        system_program: system_program::ID,
+    }
+    .to_account_metas(None);
+
+    Instruction::new_with_bytes(program_id, &data, accounts)
+}
+
+/// Builds a `mock_rwa_vault::deposit` instruction that CPIs into `verify_and_record` via `invoke_signed`.
+pub fn build_mock_deposit_ix(
+    agent: Pubkey,
+    vault: Pubkey,
+    mandate: Pubkey,
+    principal: Pubkey,
+    amount: u64,
+    token_mint: Pubkey,
+    sas_attestation: Option<Pubkey>,
+) -> Instruction {
+    let program_id = mock_rwa_vault::id();
+    let data = mock_rwa_vault::instruction::Deposit {
+        principal,
+        amount,
+        token_mint,
+    }
+    .data();
+    let accounts = mock_rwa_vault::accounts::Deposit {
+        agent,
+        vault,
+        mandate,
+        sas_attestation,
+        event_authority: derive_event_authority_pda(),
+        mandates_program: assetwright_mandates::id(),
+    }
+    .to_account_metas(None);
+
+    Instruction::new_with_bytes(program_id, &data, accounts)
+}
+
+/// Builds a direct `verify_and_record` instruction (for testing unauthenticated direct calls without a vault CPI).
+#[allow(clippy::too_many_arguments)]
+pub fn build_direct_verify_and_record_ix(
+    agent: Pubkey,
+    target_vault: Pubkey,
+    mandate: Pubkey,
+    principal: Pubkey,
+    amount: u64,
+    token_mint: Pubkey,
+    required_compliance_enforcer: Option<Pubkey>,
+    required_sas_credential: Option<Pubkey>,
+    required_sas_schema: Option<Pubkey>,
+    sas_attestation: Option<Pubkey>,
+) -> Instruction {
+    let program_id = assetwright_mandates::id();
+    let data = assetwright_mandates::instruction::VerifyAndRecord {
+        principal,
+        amount,
+        token_mint,
+        required_compliance_enforcer,
+        required_sas_credential,
+        required_sas_schema,
+    }
+    .data();
+    let accounts = assetwright_mandates::accounts::VerifyAndRecord {
+        agent,
+        target_vault,
+        mandate,
+        sas_attestation,
+        event_authority: derive_event_authority_pda(),
+        program: program_id,
+    }
+    .to_account_metas(None);
+
+    Instruction::new_with_bytes(program_id, &data, accounts)
+}
+
 /// Moves LiteSVM's onchain Clock sysvar to a new Unix timestamp.
 pub fn warp_clock(svm: &mut LiteSVM, unix_timestamp: i64) {
     let mut clock = svm.get_sysvar::<Clock>();
@@ -242,6 +369,37 @@ pub fn set_mandate_spent(svm: &mut LiteSVM, address: &Pubkey, spent: u64) {
     svm.set_account(*address, account).unwrap();
 }
 
+/// Injects a mock SAS Attestation account directly into LiteSVM at `address` with configurable fields.
+#[allow(clippy::too_many_arguments)]
+pub fn inject_sas_attestation(
+    svm: &mut LiteSVM,
+    address: Pubkey,
+    owner: Pubkey,
+    discriminator: u8,
+    nonce: Pubkey,
+    credential: Pubkey,
+    schema: Pubkey,
+    payload: &[u8],
+    expiry: i64,
+) {
+    let mut data = Vec::with_capacity(173 + payload.len());
+    data.push(discriminator);
+    data.extend_from_slice(nonce.as_ref());
+    data.extend_from_slice(credential.as_ref());
+    data.extend_from_slice(schema.as_ref());
+    data.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+    data.extend_from_slice(payload);
+    data.extend_from_slice(Pubkey::new_unique().as_ref()); // signer
+    data.extend_from_slice(&expiry.to_le_bytes());
+    data.extend_from_slice(Pubkey::default().as_ref()); // token_account
+
+    svm.airdrop(&address, 10_000_000).unwrap();
+    let mut account = svm.get_account(&address).unwrap();
+    account.owner = owner;
+    account.data = data;
+    svm.set_account(address, account).unwrap();
+}
+
 /// Signs and sends one or more instructions in a single LiteSVM transaction.
 pub fn send_tx(
     svm: &mut LiteSVM,
@@ -264,6 +422,15 @@ pub fn fetch_mandate(svm: &LiteSVM, address: &Pubkey) -> Mandate {
         .expect("mandate account should exist");
     let mut data: &[u8] = &account.data;
     Mandate::try_deserialize(&mut data).expect("account should deserialize as Mandate")
+}
+
+/// Fetches and deserializes a `MockVault` PDA account from LiteSVM.
+pub fn fetch_mock_vault(svm: &LiteSVM, address: &Pubkey) -> MockVault {
+    let account = svm
+        .get_account(address)
+        .expect("mock vault account should exist");
+    let mut data: &[u8] = &account.data;
+    MockVault::try_deserialize(&mut data).expect("account should deserialize as MockVault")
 }
 
 /// Asserts that a transaction failed with a specific custom Anchor `ErrorCode`.

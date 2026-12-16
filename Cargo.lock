@@ -581,6 +581,7 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "litesvm",
+ "mock-rwa-vault",
  "solana-keypair",
  "solana-message",
  "solana-signer",
