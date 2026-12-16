@@ -15,11 +15,28 @@ declare_id!("GdPXs8w9aPsLbeihxx8DGMEDyhCCEH3sG9CEPcuLFAFi");
 pub mod mock_rwa_vault {
     use super::*;
 
-    pub fn initialize(ctx: Context<Initialize>) -> Result<()> {
-        crate::instructions::initialize::handle_initialize(ctx)
+    pub fn initialize_vault(
+        ctx: Context<InitializeVault>,
+        vault_id: u64,
+        required_compliance_enforcer: Option<Pubkey>,
+        required_sas_credential: Option<Pubkey>,
+        required_sas_schema: Option<Pubkey>,
+    ) -> Result<()> {
+        crate::instructions::initialize_vault::handle_initialize_vault(
+            ctx,
+            vault_id,
+            required_compliance_enforcer,
+            required_sas_credential,
+            required_sas_schema,
+        )
     }
 
-    pub fn increment(ctx: Context<Increment>) -> Result<()> {
-        crate::instructions::increment::handle_increment(ctx)
+    pub fn deposit(
+        ctx: Context<Deposit>,
+        principal: Pubkey,
+        amount: u64,
+        token_mint: Pubkey,
+    ) -> Result<()> {
+        crate::instructions::deposit::handle_deposit(ctx, principal, amount, token_mint)
     }
 }

@@ -1,5 +1,5 @@
-pub mod initialize;
-pub mod increment;
+pub mod deposit;
+pub mod initialize_vault;
 
-pub use initialize::*;
-pub use increment::*;
+pub use deposit::*;
+pub use initialize_vault::*;

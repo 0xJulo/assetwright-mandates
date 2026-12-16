@@ -1714,6 +1714,7 @@ name = "mock-rwa-vault"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "assetwright-mandates",
 ]
 
 [[package]]
