@@ -72,7 +72,7 @@ assetwright-mandates/
 | `revoke_mandate` | Permanently marks a mandate as revoked (Principal kill switch) without closing the account or altering spend history. | [`revoke_mandate.rs`](programs/assetwright-mandates/src/instructions/revoke_mandate.rs) |
 | `freeze_mandate` | Temporarily halts an active mandate in an emergency (designated Compliance Enforcer only) without touching user funds. | [`freeze_mandate.rs`](programs/assetwright-mandates/src/instructions/freeze_mandate.rs) |
 | `unfreeze_mandate` | Lifts a compliance freeze hold (designated Compliance Enforcer only), restoring an active mandate or unblocking replacement of a revoked one. | [`unfreeze_mandate.rs`](programs/assetwright-mandates/src/instructions/unfreeze_mandate.rs) |
-| `verify_and_record` | *(Planned)* Direct CPI check called by integrating RWA vaults to validate status, spend cap, expiry, vault compliance policy, and live SAS KYC before recording spend. | *Planned* |
+| `verify_and_record` | Direct CPI check called by integrating RWA vaults to validate status, spend cap, expiry, vault compliance/SAS policy, and live SAS KYC before recording spend. | [`verify_and_record.rs`](programs/assetwright-mandates/src/instructions/verify_and_record.rs) |
 
 ---
 
@@ -107,7 +107,7 @@ cargo clippy --lib -- -D warnings
 - [x] Core `Mandate` state, custom errors, events, and `create_mandate` instruction
 - [x] LiteSVM unit test suite for `create_mandate`
 - [x] Lifecycle instructions (`update_mandate`, `revoke_mandate`, `freeze_mandate`, `unfreeze_mandate`) + tests
-- [ ] `verify_and_record` CPI instruction (with SAS KYC verification) & `mock-rwa-vault` integration
+- [x] `verify_and_record` CPI instruction (with SAS KYC verification) & `mock-rwa-vault` integration
 - [ ] TypeScript SDK (`@assetwright/mandates` on `@solana/kit`)
 - [ ] End-to-end Surfpool test suite
 - [ ] Devnet deployment & documentation polish
