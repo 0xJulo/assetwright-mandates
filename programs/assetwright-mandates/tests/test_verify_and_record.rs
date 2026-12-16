@@ -29,7 +29,7 @@ fn test_verify_and_record_happy_path_with_sas_and_event() {
     let usdc_mint = Pubkey::new_unique();
 
     // Initialize regulated MockVault 0 requiring enforcer + SAS KYC.
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_vault_ix = build_initialize_vault_ix(
         admin.pubkey(),
         0,
@@ -128,7 +128,7 @@ fn test_verify_and_record_accepts_non_expiring_sas_and_no_sas_mandates() {
     let sas_schema = Pubkey::new_unique();
 
     // Unregulated Vault 0 (no required enforcer or SAS).
-    let (vault_0, _) = derive_mock_vault_pda(0);
+    let (vault_0, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_0 = build_initialize_vault_ix(admin.pubkey(), 0, None, None, None);
     assert!(send_tx(&mut svm, &[init_0], &admin, &[&admin]).is_ok());
 
@@ -168,7 +168,7 @@ fn test_verify_and_record_accepts_non_expiring_sas_and_no_sas_mandates() {
     assert_eq!(fetch_mandate(&svm, &mandate_no_sas).spent, 250);
 
     // Vault 1 requiring SAS with a non-expiring (expiry == 0) attestation succeeds.
-    let (vault_1, _) = derive_mock_vault_pda(1);
+    let (vault_1, _) = derive_mock_vault_pda(&admin.pubkey(), 1);
     let init_1 =
         build_initialize_vault_ix(admin.pubkey(), 1, None, Some(sas_cred), Some(sas_schema));
     assert!(send_tx(&mut svm, &[init_1], &admin, &[&admin]).is_ok());
@@ -230,7 +230,7 @@ fn test_reject_zero_amount_and_spend_cap_exceeded() {
     let agent = create_funded_keypair(&mut svm);
     let usdc_mint = Pubkey::new_unique();
 
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_ix = build_initialize_vault_ix(admin.pubkey(), 0, None, None, None);
     assert!(send_tx(&mut svm, &[init_ix], &admin, &[&admin]).is_ok());
 
@@ -314,7 +314,7 @@ fn test_reject_frozen_expired_and_revoked_mandates() {
     let usdc_mint = Pubkey::new_unique();
     let expires_at = DEFAULT_NOW + 30 * ONE_DAY_SECS;
 
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_ix = build_initialize_vault_ix(admin.pubkey(), 0, Some(enforcer.pubkey()), None, None);
     assert!(send_tx(&mut svm, &[init_ix], &admin, &[&admin]).is_ok());
 
@@ -393,7 +393,7 @@ fn test_reject_mint_mismatch() {
     let usdc_mint = Pubkey::new_unique();
     let usdt_mint = Pubkey::new_unique();
 
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_ix = build_initialize_vault_ix(admin.pubkey(), 0, None, None, None);
     assert!(send_tx(&mut svm, &[init_ix], &admin, &[&admin]).is_ok());
 
@@ -446,7 +446,7 @@ fn test_reject_principal_mismatch_sybil_mandate() {
     let agent = create_funded_keypair(&mut svm);
     let usdc_mint = Pubkey::new_unique();
 
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_ix = build_initialize_vault_ix(admin.pubkey(), 0, None, None, None);
     assert!(send_tx(&mut svm, &[init_ix], &admin, &[&admin]).is_ok());
 
@@ -500,7 +500,7 @@ fn test_reject_unauthorized_agent() {
     let agent_b = create_funded_keypair(&mut svm);
     let usdc_mint = Pubkey::new_unique();
 
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_ix = build_initialize_vault_ix(admin.pubkey(), 0, None, None, None);
     assert!(send_tx(&mut svm, &[init_ix], &admin, &[&admin]).is_ok());
 
@@ -551,8 +551,8 @@ fn test_reject_wrong_vault_and_unauthenticated_direct_call() {
     let agent = create_funded_keypair(&mut svm);
     let usdc_mint = Pubkey::new_unique();
 
-    let (vault_a, _) = derive_mock_vault_pda(0);
-    let (vault_b, _) = derive_mock_vault_pda(1);
+    let (vault_a, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
+    let (vault_b, _) = derive_mock_vault_pda(&admin.pubkey(), 1);
     for id in [0u64, 1u64] {
         let ix = build_initialize_vault_ix(admin.pubkey(), id, None, None, None);
         assert!(send_tx(&mut svm, &[ix], &admin, &[&admin]).is_ok());
@@ -632,7 +632,7 @@ fn test_reject_vault_compliance_and_sas_policy_mismatch() {
     let mint_no_sas = Pubkey::new_unique();
 
     // Regulated vault requiring both vault_enforcer and (vault_cred, vault_schema).
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_ix = build_initialize_vault_ix(
         admin.pubkey(),
         0,
@@ -768,7 +768,7 @@ fn test_reject_invalid_sas_attestations() {
     let sas_schema = Pubkey::new_unique();
     let usdc_mint = Pubkey::new_unique();
 
-    let (vault_pda, _) = derive_mock_vault_pda(0);
+    let (vault_pda, _) = derive_mock_vault_pda(&admin.pubkey(), 0);
     let init_ix =
         build_initialize_vault_ix(admin.pubkey(), 0, None, Some(sas_cred), Some(sas_schema));
     assert!(send_tx(&mut svm, &[init_ix], &admin, &[&admin]).is_ok());

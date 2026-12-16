@@ -13,7 +13,7 @@ pub struct Deposit<'info> {
     // Vault PDA that signs the CPI via invoke_signed to authenticate itself as `target_vault`.
     #[account(
         mut,
-        seeds = [VAULT_SEED, &vault.vault_id.to_le_bytes()],
+        seeds = [VAULT_SEED, vault.authority.as_ref(), &vault.vault_id.to_le_bytes()],
         bump = vault.bump,
     )]
     pub vault: Account<'info, MockVault>,
@@ -31,12 +31,17 @@ pub struct Deposit<'info> {
     pub mandates_program: Program<'info, AssetwrightMandates>,
 }
 
+// MOCK ONLY: This example accepts `principal` as an instruction arg and tracks a single
+// `total_deposited` counter without SPL token transfers. In a real integrating RWA vault,
+// ALWAYS derive `principal` from the verified owner of the investor's source token account
+// or vault position, and account for balances per mint.
 pub fn handle_deposit(
     ctx: Context<Deposit>,
     principal: Pubkey,
     amount: u64,
     token_mint: Pubkey,
 ) -> Result<()> {
+    let vault_authority = ctx.accounts.vault.authority;
     let vault_id_bytes = ctx.accounts.vault.vault_id.to_le_bytes();
     let vault_bump = ctx.accounts.vault.bump;
     let required_enforcer = ctx.accounts.vault.required_compliance_enforcer;
@@ -44,7 +49,12 @@ pub fn handle_deposit(
     let required_sas_schema = ctx.accounts.vault.required_sas_schema;
 
     // Sign as `target_vault` using this vault's canonical PDA seeds (invoke_signed).
-    let signer_seeds: &[&[&[u8]]] = &[&[VAULT_SEED, &vault_id_bytes, &[vault_bump]]];
+    let signer_seeds: &[&[&[u8]]] = &[&[
+        VAULT_SEED,
+        vault_authority.as_ref(),
+        &vault_id_bytes,
+        &[vault_bump],
+    ]];
     let cpi_ctx = CpiContext::new_with_signer(
         ctx.accounts.mandates_program.key(),
         assetwright_mandates::cpi::accounts::VerifyAndRecord {

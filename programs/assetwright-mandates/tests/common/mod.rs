@@ -80,9 +80,12 @@ pub fn derive_event_authority_pda() -> Pubkey {
     Pubkey::find_program_address(&[b"__event_authority"], &assetwright_mandates::id()).0
 }
 
-/// Derives a `MockVault` PDA and bump seed for a given numeric `vault_id`.
-pub fn derive_mock_vault_pda(vault_id: u64) -> (Pubkey, u8) {
-    Pubkey::find_program_address(&[VAULT_SEED, &vault_id.to_le_bytes()], &mock_rwa_vault::id())
+/// Derives a `MockVault` PDA and bump seed scoped by `(authority, vault_id)`.
+pub fn derive_mock_vault_pda(authority: &Pubkey, vault_id: u64) -> (Pubkey, u8) {
+    Pubkey::find_program_address(
+        &[VAULT_SEED, authority.as_ref(), &vault_id.to_le_bytes()],
+        &mock_rwa_vault::id(),
+    )
 }
 
 /// Derives the canonical SAS Attestation PDA for a `(credential, schema, nonce)` tuple.
@@ -258,7 +261,7 @@ pub fn build_initialize_vault_ix(
     required_sas_schema: Option<Pubkey>,
 ) -> Instruction {
     let program_id = mock_rwa_vault::id();
-    let (vault, _) = derive_mock_vault_pda(vault_id);
+    let (vault, _) = derive_mock_vault_pda(&authority, vault_id);
 
     let data = mock_rwa_vault::instruction::InitializeVault {
         vault_id,
