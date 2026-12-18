@@ -1,0 +1,39 @@
+{
+  "name": "@assetwright/mandates",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for Assetwright Mandates on Solana (@solana/kit)",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20.18.0"
+  },
+  "scripts": {
+    "generate": "bun ./scripts/generate-client.mjs",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "clean": "rm -rf dist"
+  },
+  "dependencies": {
+    "@solana/kit": "^8.6.0"
+  },
+  "devDependencies": {
+    "@codama/nodes-from-anchor": "^1.5.7",
+    "@codama/renderers-js": "^2.9.1",
+    "@types/node": "^24.0.0",
+    "codama": "^1.11.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}
